@@ -13,6 +13,8 @@ export type AgentEvent =
   | { type: "tool_start"; call: ToolCall }
   | { type: "tool_end"; call: ToolCall; result: string }
   | { type: "usage"; usage: Usage }
+  | { type: "compacted"; estimatedTokensSaved: number }
+  | { type: "compaction_skipped"; reason: string }
   | { type: "retry"; attempt: number; maxRetries: number; delayMs: number; error: string; resuming: boolean }
   | { type: "continue"; count: number; max: number }
   | { type: "done"; reason: DoneReason; text: string };

@@ -1,11 +1,22 @@
 {
-  "name": "agent-core",
+  "name": "@javin1106/agent-core",
   "version": "0.1.0",
   "description": "A terminal AI agent built from scratch in TypeScript",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "agent-core": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/javin1106/agent-core.git"
+  },
   "scripts": {
+    "prepack": "npm run build",
     "dev": "tsx src/cli.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",

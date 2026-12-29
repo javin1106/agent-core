@@ -1,12 +1,14 @@
 import type { AssistantMessage, LLMProvider, Message, StopReason, ToolCall } from "../ai/types.js";
 import { executeToolCall, toToolDefinition, type Tool } from "../tools/tool.js";
 import { callModel } from "./call-model.js";
+import { prepareModelHistory } from "./compaction.js";
 import type { AgentEvent, DoneReason } from "./events.js";
 
 // The agent loop: ask the model, run the tools it asks for, and repeat until it
 // answers without asking for tools.
 export interface RunOptions {
   maxSteps?: number;
+  contextWindowTokens?: number;
   signal?: AbortSignal; // abort to stop the run (Ctrl+C); runAgent then throws
 }
 
@@ -14,13 +16,21 @@ export async function* runAgent(
   provider: LLMProvider,
   history: Message[],
   tools: Tool[],
-  { maxSteps = 25, signal }: RunOptions = {},
+  { maxSteps = 25, signal, contextWindowTokens }: RunOptions = {},
 ): AsyncGenerator<AgentEvent> {
   const definitions = tools.map(toToolDefinition);
+  const compaction = { attempted: false };
 
   for (let step = 1; step <= maxSteps; step++) {
     signal?.throwIfAborted();
-    const { reply, stopReason } = yield* callModel(provider, history, definitions, signal);
+    let messages = history;
+    if (contextWindowTokens !== undefined) {
+      messages = yield* prepareModelHistory(
+        provider, history, definitions, contextWindowTokens, compaction, signal,
+      );
+    }
+    signal?.throwIfAborted();
+    const { reply, stopReason } = yield* callModel(provider, messages, definitions, signal);
 
     // A refused reply or a tool call cut off mid-JSON must never run: keep only
     // the text, since a tool call in history must always have a result.

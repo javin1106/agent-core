@@ -41,6 +41,17 @@ The package version has been bumped from **0.1.0** to **0.1.1** in `package.json
 ## 🚀 Quick start
 
 ```bash
+npm install -g @javin1106/agent-core
+agent-core --help
+```
+
+The installed command is `agent-core`. Run it in the project you want to work on. Set `OPENAI_API_KEY` and `OPENAI_MODEL` in the environment or the project's `.env` file. Set `OPENAI_BASE_URL` for an OpenAI-compatible endpoint. Requires Node.js 22+ and Git Bash on Windows.
+
+Use `/status` to see model and token usage, `/clear` to redraw the terminal, `/help` to list commands and `/exit` to quit. Run `agent-core --continue` to resume a conversation or `agent-core --plain` for plain text. Piped input and output use plain text automatically.
+
+### From source
+
+```bash
 git clone https://github.com/javin1106/agent-core.git && cd agent-core
 npm install
 cp .env.example .env      # pick a model: Ollama works for free
@@ -52,6 +63,18 @@ npm run dev               # add "-- --yolo" to skip command approvals
 
 <sub><i>you, using <code>--yolo</code> in a repo you didn't write</i></sub>
 </div>
+
+### Saved sessions
+
+Run `npm run dev -- --continue` to resume the most recently saved conversation in the current working directory. Plain `npm run dev` starts fresh. The CLI reloads current project instructions and starts a new usage counter on each launch.
+
+After each turn the CLI saves the full conversation, including tool arguments and results, as plain-text JSONL under `~/.agent-core/sessions/<project-hash>/`. Each launch writes a separate file on its first saved turn, so resuming preserves the previous file. Ctrl+C saves any finished tool steps after cleanup. A force-quit can lose the active turn.
+
+### Context compaction
+
+Set `CONTEXT_WINDOW_TOKENS` in `.env` to your model's configured window. The CLI defaults to 32,000 tokens. Library callers can enable compaction by passing `{ contextWindowTokens: 32000 }` to `runAgent` and reusing the same history array across turns.
+
+At an estimated 70% of the window, the agent summarizes older turns and keeps the system prompt and latest two turns in full. The CLI reports the estimated reduction in input tokens. Summary calls count toward session usage. The estimate uses roughly four characters per token, so a large tool result or two very long turns can still exceed the window.
 
 ## 🏗️ Architecture
 
@@ -103,8 +126,9 @@ The agent only **emits events**; the CLI just **draws** them. Swapping in a TUI 
 - [x] Agent loop, tools, zod validation, `AGENTS.md`
 - [x] Retries, resume, auto-continue, Ctrl+C, cost tracking
 - [x] Eval suite (`npm run eval`) and importable library (`src/index.ts`)
-- [ ] Context compaction + saved sessions (`--continue`)
-- [ ] Publish to npm, then a proper TUI
+- [x] Automatic context compaction
+- [x] Saved sessions (`--continue`)
+- [x] Interactive terminal interface
 
 <div align="center">
 <sub>Built to learn how agents really work, one loop at a time.</sub>

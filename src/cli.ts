@@ -1,4 +1,4 @@
-// Terminal entry point (npm run dev).
+#!/usr/bin/env node
 import "dotenv/config"; // loads .env into process.env
 import * as readline from "node:readline/promises";
 import { OpenAIProvider } from "./ai/openai.js";
@@ -6,14 +6,28 @@ import type { Message, Usage } from "./ai/types.js";
 import { costOf, formatCost, loadPrices, type Prices } from "./utils/cost.js";
 import { runAgent } from "./agent/agent.js";
 import { closeInterruptedTurn } from "./agent/history.js";
+import { createSessionWriter, loadLatestSession, sessionDirectory } from "./agent/session.js";
 import type { Tool } from "./tools/tool.js";
 import { buildSystemPrompt, loadAgentsFile, MAX_AGENTS_CHARS } from "./agent/system-prompt.js";
 import { readTool } from "./tools/read.js";
 import { writeTool } from "./tools/write.js";
 import { editTool } from "./tools/edit.js";
 import { createBashTool } from "./tools/bash.js";
+import { createTui, safeText, toolStatus } from "./tui.js";
 
 async function main() {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log(`Usage: agent-core [--continue] [--yolo] [--plain]
+
+  --continue  Resume the latest session for this directory
+  --yolo      Run shell commands without asking for approval
+  --plain     Use the plain text interface
+  -h, --help  Show this help
+
+Set OPENAI_MODEL and OPENAI_API_KEY in the environment or a local .env file.
+Set OPENAI_BASE_URL for an OpenAI-compatible endpoint.`);
+    return;
+  }
   const model = process.env.OPENAI_MODEL;
   if (!process.env.OPENAI_API_KEY || !model) {
     console.error(
@@ -22,10 +36,24 @@ async function main() {
     process.exit(1);
   }
 
+  const contextWindowTokens = Number(process.env.CONTEXT_WINDOW_TOKENS ?? 32_000);
+  if (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0) {
+    throw new Error("CONTEXT_WINDOW_TOKENS must be a positive integer.");
+  }
   const prices = loadPrices(); // undefined = no prices set, so no cost is shown
 
   const provider = new OpenAIProvider(model);
-  const history: Message[] = [{ role: "system", content: buildSystemPrompt() }];
+  const ui = createTui(process.argv.includes("--plain"));
+  const directory = sessionDirectory(process.cwd());
+  const saveSession = createSessionWriter(directory);
+  const resume = process.argv.includes("--continue");
+  const previous = resume ? await loadLatestSession(directory) : [];
+  const history: Message[] = [{ role: "system", content: buildSystemPrompt() }, ...previous];
+  if (resume) {
+    console.log(previous.length
+      ? `Resumed ${previous.length} messages from the last session in this directory.`
+      : "No saved session in this directory. Starting a new one.");
+  }
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -44,6 +72,7 @@ async function main() {
 
   rl.on("SIGINT", () => {
     if (turnAbort) {
+      ui.stop();
       if (!turnAbort.signal.aborted) process.stdout.write("\n⏹  Stopping...\n");
       turnAbort.abort();
       questionAbort.abort(); // e.g. a pending y/n prompt
@@ -73,16 +102,20 @@ async function main() {
   const yolo = process.argv.includes("--yolo");
   const confirmCommand = async (command: string): Promise<boolean> => {
     if (yolo) return true;
-    const answer = await ask(`\n⚠️  Run: ${command}\n   Allow? (y/n) `);
+    const answer = await ask(`\n⚠️  Run: ${safeText(command)}\n   Allow? (y/n) `);
     return answer?.trim().toLowerCase() === "y";
   };
 
   const tools: Tool[] = [readTool, writeTool, editTool, createBashTool(confirmCommand)];
 
-  console.log(
-    `agent-core (${model})${yolo ? " [yolo: commands run without asking]" : ""}. ` +
-      `Ctrl+C stops the current task; "exit", Ctrl+D or Ctrl+C twice quits.`,
-  );
+  if (ui.enabled) {
+    ui.header(safeText(model), yolo);
+  } else {
+    console.log(
+      `agent-core (${model})${yolo ? " [yolo: commands run without asking]" : ""}. ` +
+        `Ctrl+C stops the current task; "exit", Ctrl+D or Ctrl+C twice quits.`,
+    );
+  }
 
   // Always say when AGENTS.md is in use: it steers the agent, and in a repo
   // someone else wrote, the user should know it's there.
@@ -99,18 +132,37 @@ async function main() {
   const session = { turns: 0, modelCalls: 0, inputTokens: 0, outputTokens: 0 };
 
   while (true) {
-    const line = await ask("you> ");
+    const line = await ask(ui.prompt);
     if (closed) break;
     if (line === undefined) continue; // Ctrl+C at the prompt
     const input = line.trim();
-    if (input === "exit") break;
+    if (input === "exit" || input === "/exit") break;
     if (input === "") continue;
+    if (input === "/help") {
+      console.log("/status  Show model, token usage and session totals");
+      console.log("/clear   Clear the screen and keep the conversation");
+      console.log("/exit    Quit agent-core");
+      continue;
+    }
+    if (input === "/clear") {
+      if (ui.enabled) {
+        console.clear();
+        ui.header(safeText(model), yolo);
+      }
+      continue;
+    }
+    if (input === "/status") {
+      console.log(`${safeText(model)} · ${contextWindowTokens.toLocaleString("en-US")} token window`);
+      console.log(`${session.turns} turns · ${session.modelCalls} calls · ${describeUsage(session, prices)}`);
+      continue;
+    }
     session.turns++;
 
     // Remember where this turn starts, so a failed turn can be undone cleanly.
     const historyLengthBefore = history.length;
     history.push({ role: "user", content: input });
-    process.stdout.write("\nassistant> ");
+    process.stdout.write(ui.assistant);
+    ui.busy("Thinking");
 
     // Tokens for this turn only (one turn can be several model calls).
     const turn: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -119,25 +171,31 @@ async function main() {
 
     turnAbort = new AbortController();
     try {
-      for await (const event of runAgent(provider, history, tools, { signal: turnAbort.signal })) {
+      const options = { signal: turnAbort.signal, contextWindowTokens };
+      for await (const event of runAgent(provider, history, tools, options)) {
+        if (event.type !== "usage") ui.stop();
         switch (event.type) {
+          case "compacted":
+            console.log(`\nCompacted history (about ${event.estimatedTokensSaved} fewer input tokens).`);
+            break;
+          case "compaction_skipped":
+            console.log(`\nSkipped compaction: ${event.reason}`);
+            break;
           case "text":
             // Mark where a resumed reply picks up again, e.g. "…lo, world".
             if (resumedReply) {
               process.stdout.write("…");
               resumedReply = false;
             }
-            process.stdout.write(event.text);
+            process.stdout.write(safeText(event.text));
             break;
           case "tool_start":
-            process.stdout.write(`\n🔧 ${event.call.name}(${event.call.arguments})`);
+            process.stdout.write(ui.tool(event.call));
             break;
           case "tool_end": {
-            const lines = event.result.split("\n").length;
-            const status = event.result.startsWith("Error:")
-              ? `❌ ${event.result}`
-              : `✅ ${lines} lines`;
-            process.stdout.write(` → ${status}\n`);
+            const status = toolStatus(event.call.name, event.result);
+            process.stdout.write(` → ${safeText(status)}\n`);
+            ui.busy("Thinking");
             break;
           }
           case "usage":
@@ -183,11 +241,13 @@ async function main() {
             } else if (event.reason === "refused") {
               console.log("\n⚠️  The model or provider refused to answer this request.");
             }
-            console.log(`\n[${describeUsage(turn, prices)}]\n`);
+            console.log(ui.muted(`\n[${describeUsage(turn, prices)}]`));
+            console.log(ui.enabled ? ui.rule() : "");
             break;
         }
       }
     } catch (err) {
+      ui.stop();
       // The turn was stopped (Ctrl+C) or failed for good. Tidy the history and keep going.
       const stopped = turnAbort.signal.aborted;
       const message = stopped
@@ -205,7 +265,17 @@ async function main() {
         );
       }
     } finally {
+      ui.stop();
       turnAbort = undefined;
+    }
+
+    // Save after interruption cleanup. A disk error must never undo a completed turn.
+    if (history.length > historyLengthBefore) {
+      try {
+        await saveSession(history);
+      } catch (error) {
+        console.error("Could not save session:", error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
