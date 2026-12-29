@@ -8,7 +8,7 @@ No LangChain. No agent SDKs. Just a loop, four tools, and a healthy fear of `rm 
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Node](https://img.shields.io/badge/Node-22+-339933?logo=node.js&logoColor=white)
 ![Frameworks](https://img.shields.io/badge/agent%20frameworks-0-ff69b4)
-![Benchmark](https://img.shields.io/badge/benchmark-93%25-brightgreen)
+![Benchmark](https://img.shields.io/badge/benchmark-29%2F30_passed-brightgreen)
 
 <img src="https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif" width="280" alt="cat typing very fast"/>
 
@@ -119,7 +119,7 @@ The agent only **emits events**; the CLI just **draws** them. Swapping in a TUI 
 
 | Model | Pass rate | Model calls / task | Tokens / task | Time / task |
 |---|---|---|---|---|
-| `gpt-oss:120b` (Ollama Cloud) | **93%** (42/45, 3 runs) | ~3.1 | ~3.3K | ~2.9s |
+| `gpt-oss-120b` (Groq, 2026-12-29) | **97%** (29/30, 2 runs) | ~3.1 | ~3.5K (3.3K in, 0.2K out) | ~1.7s |
 
 ## 🗺️ Roadmap
 
