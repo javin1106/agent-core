@@ -141,7 +141,7 @@ When the project touches a specific domain (finance, healthcare, auth, payments,
 ## Project-specific notes
 
 - Project: agent-core, a terminal coding agent built from scratch in TypeScript (Pi-like: read/write/edit/bash, event-emitting loop). A reusable library for later steps: answer engine, CutRoom, Airport (Go agent platform).
-- Goal / success metric: eval pass rate on `npm run eval` (currently 96%, 43/45 over 3 runs on gpt-oss:120b-cloud); tokens and model calls per task.
+- Goal / success metric: eval pass rate on `npm run eval` (currently 97%, 29/30 over 2 runs on gpt-oss-120b via Groq, 2026-12-29); tokens and model calls per task.
 - Stack: TypeScript (strict), Node, openai SDK, zod, dotenv, vitest. No agent frameworks.
 - Hardware / compute limits: Windows 11 laptop (RTX 4060); Ollama Cloud free tier (gpt-oss:120b-cloud) through local Ollama. No paid OpenAI credits.
 - Deadline:
